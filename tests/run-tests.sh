@@ -218,6 +218,18 @@ run_test "microVM command includes qmeventd socket" assert_file_contains tools/M
 run_test "microVM command includes qmp-event monitor" assert_file_contains tools/MicroVM.pm 'chardev=qmp-event,mode=control'
 run_test "qmeventd supports QEMU 9.2 reconnect-ms" assert_file_contains tools/MicroVM.pm 'reconnect-ms=5000'
 run_test "qmeventd keeps older QEMU reconnect fallback" assert_file_contains tools/MicroVM.pm 'reconnect=5'
+
+# Drive format detection.  PVE::Storage has no volume_format(); calling it dies,
+# and because the call sits in an eval the failure is silent, leaving format=raw
+# on a qcow2 volume -- the guest then sees the qcow2 header instead of its
+# filesystem and root never mounts.  The format is field 6 of parse_volname(),
+# which is what qemu-server's own checked_volume_format() returns.
+run_test "drive format is not read from the nonexistent PVE::Storage::volume_format" \
+    assert_file_not_contains tools/MicroVM.pm 'PVE::Storage::volume_format'
+run_test "drive format comes from parse_volname field 6" \
+    assert_file_contains tools/MicroVM.pm 'PVE::Storage::parse_volname\(\$storecfg, \$volid\)\)\[6\]'
+run_test "drive format fallback to raw is not silent" \
+    assert_file_contains tools/MicroVM.pm 'cannot determine format of'
 run_test "apt templates install dbus for guest shutdown" assert_file_contains tools/pve-microvm-template 'PKGS=.*dbus'
 run_test "template repairs empty and dangling resolv.conf" test_template_rootfs_helpers
 run_test "template package transactions fail closed" assert_file_not_contains tools/pve-microvm-template '(apt-get|apk|dnf|microdnf|tdnf|yum).*install.*\|\| true'
