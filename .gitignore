@@ -10,3 +10,4 @@ debian/pve-microvm.substvars
 *.changes
 
 kernel/vmlinuz-microvm
+kernel/initrd-microvm
