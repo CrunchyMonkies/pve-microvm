@@ -132,32 +132,55 @@ containerd, no extra runtime stack.
 
 ### Does this modify Proxmox itself?
 
-Yes — it patches two Perl files in `qemu-server` to allow the `microvm`
-machine type and delegate command generation to a new module. It also
-injects a JavaScript file and CSS into the PVE web UI for the ⚡ icon,
-Create µVM dialog, and panel hiding.
+Two Perl files in `qemu-server`, yes — to allow the `microvm` machine type and
+delegate command generation to a new module. Those edits are made by
+[proxmod](https://github.com/CrunchyMonkies/proxmod)'s patch engine, from six
+specs this package ships, with checksummed backups and a state DB.
 
-All changes are fully reversible. Uninstalling the package restores the
-original files from backup.
+Nothing else is touched. The web-interface asset is *not* copied into
+`/usr/share/pve-manager` any more — proxmod serves it from its own directory and
+injects a single `<script>` tag at render time, so a `pve-manager` upgrade
+cannot silently clobber it.
+
+All changes are fully reversible. Uninstalling restores the original files from
+backup.
+
+### Why does it need proxmod?
+
+Because everything except those two Perl files can be done without editing
+Proxmox at all, and proxmod already does it properly: asset injection, a real
+API namespace, boot-time and post-upgrade convergence, checksummed backups, a
+kill switch, and revert-on-remove. This package used to carry a weaker
+hand-rolled version of half of that and none of the other half.
 
 ### Can I undo the installation?
 
-Yes. `apt remove pve-microvm` reverts all patches and restores the
-original `qemu-server` files. No VMs, configs, or data are affected.
+Yes. `apt remove pve-microvm` reverts the six patches and restores the original
+`qemu-server` files. No VMs, configs, or data are affected. `dpkg -V
+qemu-server` should be silent afterwards.
+
+To disable everything without uninstalling — including proxmod itself — use
+proxmod's kill switch:
+
+```bash
+proxmodctl disable
+systemctl restart pvedaemon pveproxy
+```
 
 ### What happens when Proxmox upgrades qemu-server?
 
-The package includes a dpkg trigger that watches for changes to the
-patched files. When `qemu-server` is upgraded, the trigger automatically
-re-applies the patches and reloads `pvedaemon` so UI/API VM starts use the new
-command builder. Tested with the qemu-server 9.1.6 → 9.1.8 upgrade — patches
-reapply cleanly and all 12 distros continue to work.
+proxmod's dpkg trigger watches `/usr/share/perl5/PVE`. When `qemu-server` is
+upgraded, proxmod reconverges the patches and restarts the daemons.
+`proxmod-patch.service` does the same at boot, ordered before `pvedaemon` and
+`pve-guests`, so an `onboot: 1` microVM cannot start against unpatched files.
+Tested with the qemu-server 9.1.6 → 9.1.8 upgrade — patches reapply cleanly and
+all 12 distros continue to work.
 
-You can also manually re-apply with:
+You can also converge by hand:
 
 ```bash
-/usr/share/pve-microvm/pve-microvm-patch revert
-/usr/share/pve-microvm/pve-microvm-patch apply
+proxmodctl patch status
+proxmodctl patch converge
 ```
 
 ### Which storage backends work?

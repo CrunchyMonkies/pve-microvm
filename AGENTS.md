@@ -4,14 +4,26 @@ These notes capture the working process for developing, testing, and releasing `
 
 ## Project shape
 
-`pve-microvm` is a Debian package that adds QEMU `microvm` machine type support to Proxmox VE by:
+`pve-microvm` is a [proxmod](https://github.com/CrunchyMonkies/proxmod) extension, shipped as a Debian package that adds QEMU `microvm` machine type support to Proxmox VE by:
 
 * Installing `PVE::QemuServer::MicroVM` as a delegated command builder.
-* Patching PVE's `Machine.pm` and `QemuServer.pm` so `machine: microvm` is accepted and dispatched to the microVM builder.
+* Shipping six proxmod patch specs that edit PVE's `Machine.pm` and `QemuServer.pm` so `machine: microvm` is accepted and dispatched to the microVM builder.
+* Registering `PVE::MicroVM::Proxmod` as a proxmod backend extension, which serves `/nodes/{node}/proxmod/microvm/`.
 * Shipping a minimal kernel/initrd pair for direct kernel boot.
 * Adding CLI helpers, template creation from OCI images, filesystem sharing, vsock support, and web UI integration.
 
-The patching model is invasive by design, so every change must be reversible, idempotent, and tested against the current PVE `qemu-server` package.
+**proxmod owns the invasive half.** The patch engine, the backups, the state DB, boot-time and post-upgrade convergence, revert-on-remove, the frontend injection point and the kill switch are all proxmod's. This package ships no maintainer scripts, no systemd unit, and nothing under `/usr/share/pve-manager`. `Depends: proxmod (>= 0.4.0)`.
+
+Patching is still invasive by design, so every change must be reversible, idempotent, and tested against the current PVE `qemu-server` package.
+
+### What must stay a patch, and why
+
+Everything except the two `qemu-server` files goes through proxmod's runtime seams. Those two do not, and it is not a matter of effort:
+
+* `Proxmod::API`'s `_wrapper` calls the original sub unconditionally. A `before` hook mutates arguments; an `after` hook inspects a result. Neither can *skip* the original — and skipping PVE's `config_to_command` is precisely what this package does.
+* The `Machine.pm` regex is a `PVE::JSONSchema` format pattern, so it governs `machine:` validation in **every** process that parses a VM config — `pvestatd`, `pve-ha-lrm`, `vzdump`, `qmrestore` included. proxmod injects into `pvedaemon` and `pveproxy` only. Confining the regex to proxmod's reach recreates the `/dev/sda`-instead-of-`/dev/vda` hazard documented below.
+
+The same reasoning is why the manifest names no `clis`: the edits are on disk, so `qm` and `pvesh` get the behaviour without loading proxmod.
 
 ## Git and release workflow
 
@@ -44,28 +56,28 @@ Run the checks that are meaningful in the current environment:
 * Shell syntax for scripts:
 
 ```bash
-bash -n tools/pve-microvm-template
-bash -n tools/pve-microvm-patch
-bash -n kernel/build-kernel.sh
+tests/run-tests.sh
 ```
+
+That runs everything checkable without a Proxmox host: shell and JS syntax, the patch-spec and manifest contracts, `perl -c` on the backend module against `tests/stubs/`, and the GUI/API/CLI contract. It skips the anchor-uniqueness check unless it can find a `qemu-server` source tree; point it at one with `PVE_MICROVM_UPSTREAM=/path/to/qemu-server/src`.
 
 * Perl syntax for `MicroVM.pm` is best checked on a PVE host, not on a generic development machine, because it imports PVE Perl modules:
 
 ```bash
-perl -c /usr/share/pve-microvm/MicroVM.pm
+perl -c /usr/share/perl5/PVE/QemuServer/MicroVM.pm
 perl -e 'use PVE::QemuServer; use PVE::QemuServer::MicroVM; print "OK\n"'
 ```
 
-* Verify patches are idempotent:
+* Verify patch convergence is idempotent:
 
 ```bash
-pve-microvm-patch status
-pve-microvm-patch apply
-pve-microvm-patch apply
-pve-microvm-patch status
+proxmodctl patch status
+proxmodctl patch converge
+proxmodctl patch converge     # must report changed=0 failed=0
+proxmodctl patch status
 ```
 
-The second `apply` must not duplicate imports or delegation blocks.
+The second `converge` must not duplicate imports or delegation blocks. proxmod fences inserted text with `proxmod:begin`/`proxmod:end` markers and refuses an anchor that does not appear exactly once, so a silent double-insert is not the failure mode it used to be — but check anyway.
 
 ## PVE node testing process
 
@@ -132,18 +144,18 @@ curl -I http://$IP:<port>/
 
 `onboot: 1` VMs expose ordering bugs. If PVE starts VMs before `pve-microvm` patches are active, `machine: microvm` may be rejected or stripped during config parsing/migration, and the VM can start as a standard PC. The disk will then appear as `/dev/sda` instead of `/dev/vda`, which looks like a lost root filesystem.
 
-Required safeguards:
+Required safeguards, all provided by proxmod:
 
-* `pve-microvm-early.service` must be enabled on every node.
+* `proxmod-patch.service` must be enabled on every node.
 * It must run before `pvedaemon.service` and `pve-guests.service`.
-* The patch script must be idempotent.
+* Convergence must be idempotent.
 
 Check:
 
 ```bash
-systemctl is-enabled pve-microvm-early.service
-systemctl show pve-microvm-early.service | grep -E 'Before=|After='
-systemctl status pve-microvm-early.service --no-pager
+systemctl is-enabled proxmod-patch.service
+systemctl show proxmod-patch.service | grep -E 'Before=|After='
+systemctl status proxmod-patch.service --no-pager
 ```
 
 Expected ordering includes:
@@ -168,8 +180,9 @@ Then:
 ```bash
 dpkg --configure -a
 apt-get install -f
-pve-microvm-patch apply
-systemctl restart pvedaemon
+proxmodctl patch status
+proxmodctl patch converge
+systemctl restart pvedaemon pveproxy
 ```
 
 Watch for these failure modes:
@@ -178,12 +191,15 @@ Watch for these failure modes:
 * `parse_guest_agent` or similar Perl API errors usually mean `qemu-server` changed an internal function signature; update `MicroVM.pm` compatibility code.
 * Duplicate `use PVE::QemuServer::MicroVM;` or duplicate delegation blocks mean patch idempotency regressed.
 
-If a PVE package upgrade replaces patched files, the dpkg trigger and early-boot service should re-apply patches. Still verify explicitly:
+If a PVE package upgrade replaces patched files, proxmod's dpkg trigger and `proxmod-patch.service` should reconverge. Still verify explicitly:
 
 ```bash
-grep -n 'PVE::QemuServer::MicroVM\|is_microvm' /usr/share/perl5/PVE/QemuServer.pm
+grep -c 'PVE::QemuServer::MicroVM' /usr/share/perl5/PVE/QemuServer.pm   # exactly 1
 perl -e 'use PVE::QemuServer; print "OK\n"'
+proxmod-verify
 ```
+
+A failed spec means an anchor no longer appears exactly once upstream. Re-derive it from the new source — do not loosen the anchor.
 
 ## Kernel and EFI partition maintenance
 
@@ -252,17 +268,26 @@ dmesg | grep -i 'free page\|balloon'
 
 ## Web UI changes
 
-The UI extension is injected into PVE's `index.html.tpl` and adds microVM-specific affordances. Test it after package upgrades because PVE frontend internals can change.
+`ui/pve-microvm.js` installs to `/usr/share/proxmod/www/` and is loaded by proxmod's `loader.js`, which injects one `<script>` tag at render time. Nothing is written into `/usr/share/pve-manager`. Test it after package upgrades because PVE frontend internals can change.
+
+Three constraints the file must keep:
+
+* **No `'use strict'` anywhere.** ExtJS resolves `callParent` through `Function.caller`, which V8 reports as `null` for a strict caller; strictness is inherited by nested functions, so there is no per-method opt-out. The symptom is `Cannot read properties of null (reading 'apply')`.
+* **No `Ext.onReady` for anything needing the viewport.** proxmod's script tag is injected immediately *before* pve-manager's own inline `Ext.onReady(... PVE.StdWorkspace ...)`, so our handler registers first and runs before the workspace exists. Override `PVE.StdWorkspace` instead.
+* **Probe before overriding.** `Ext.ClassManager.get('PVE.x.Y')` first, then `Ext.define({override: ...})` with `callParent()` called first and our own work inside `Proxmod.guard(...)`. A renamed PVE class then degrades to a missing feature rather than an override stuck in `Ext.Loader`. Two classes this file used to target — `PVE.qemu.Summary` and `HardwareView.renderToolbar` — never existed.
 
 Minimum checks:
 
 * PVE web UI loads without JavaScript errors.
-* Create µVM wizard opens.
-* The wizard-generated command matches supported `pve-microvm-template` flags.
+* `curl -sk https://localhost:8006/ | grep -c '/proxmod/loader.js'` returns 1, and `/proxmod/loader.js` lists `pve-microvm.js`. A 200 response containing only an inert comment means loader generation failed.
+* Create µVM wizard opens, submits, and shows a task viewer.
 * Machine type dropdown accepts `microvm`.
+* The **MicroVM** node tab renders and reports the six specs applied.
 * xterm.js console opens for serial console guests.
 
-When adding wizard fields, also add matching CLI flags or post-create `qm set` commands. Do not let the GUI generate unsupported arguments.
+The wizard posts to `POST /nodes/{node}/proxmod/microvm/template`, which validates typed parameters and runs `pve-microvm-template` through an argv list. It must never build a shell command string — that was a browser-input-to-root-shell path, and `tests/run-tests.sh` now fails the build if the pattern comes back.
+
+When adding wizard fields, also add the matching endpoint parameter, the matching `%flag` entry in `PVE::MicroVM::Proxmod`, and the matching CLI flag. The test suite checks all three line up.
 
 ## Recovery notes
 
@@ -286,8 +311,8 @@ grep '^machine:' /etc/pve/qemu-server/<vmid>.conf
 
 ```bash
 qm set <vmid> --machine microvm
-pve-microvm-patch apply
-systemctl restart pvedaemon
+proxmodctl patch converge
+systemctl restart pvedaemon pveproxy
 qm stop <vmid>; qm start <vmid>
 ```
 
@@ -302,5 +327,6 @@ When behaviour changes, update docs in the same commit or immediately after:
 * `docs/configuration.md` for VM config options.
 * `docs/architecture.md` for command-line/device model changes.
 * `docs/known-issues.md` or `docs/troubleshooting.md` for sharp edges and recovery steps.
+* `docs/development.md` when the repository layout, the patch specs, or the extension manifest change.
 
 Keep docs version-agnostic where possible. If a feature depends on a minimum release, state it in prose rather than embedding stale package filenames.

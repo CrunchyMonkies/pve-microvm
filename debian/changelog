@@ -1,3 +1,25 @@
+pve-microvm (0.4.0-1) trixie; urgency=medium
+
+  * Rebuild pve-microvm as a proxmod extension; Depends: proxmod (>= 0.4.0)
+  * Patching: replace tools/pve-microvm-patch with six proxmod patch specs
+    under /usr/share/proxmod/patches, gaining literal anchors that fail loudly,
+    checksummed backups, a state database, and revert-on-remove
+  * Packaging: drop the postinst, prerm, triggers and the early-boot systemd
+    unit; proxmod's own triggers watch every directory this package writes to
+  * API: add POST /nodes/{node}/proxmod/microvm/template, permission-checked
+    and forked as a task, replacing the web interface's practice of building a
+    shell command from form fields and opening it in a root console
+  * API: add GET /nodes/{node}/proxmod/microvm/status, replacing
+    `pve-microvm-patch status`, and surface it as a per-node MicroVM tab
+  * UI: move to /usr/share/proxmod/www, served by proxmod's render-time
+    injection; nothing is written into /usr/share/pve-manager any more
+  * UI: fold ui/pve-microvm.css into Proxmod.ui.addStyle — it was installed but
+    never linked, so none of it had ever loaded in a browser
+  * UI: retarget the guest summary banner at PVE.guest.Summary; the class it
+    named before, PVE.qemu.Summary, does not exist in any pve-manager 9.x
+
+ -- Rui Carmo <rui.carmo@gmail.com>  Sat, 29 Aug 2026 07:00:00 +0000
+
 pve-microvm (0.3.22-1) trixie; urgency=high
 
   * Fix: repair empty or dangling OCI resolv.conf before chroot installs

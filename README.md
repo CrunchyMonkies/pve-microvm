@@ -13,6 +13,10 @@ Runs OCI container images, [Firecracker rootfs images](docs/firecracker.md), uni
 > has not been tested in production. Use at your own risk. The patches are
 > fully reversible — uninstalling the package restores the original files.
 
+Built as an extension for [proxmod](https://github.com/CrunchyMonkies/proxmod),
+which owns the patch engine, the backups, boot-time convergence, and the
+web-interface injection point. proxmod must be installed first.
+
 📝 [Blog post with some background](https://taoofmac.com/space/blog/2026/06/18/1845) · ❓ [FAQ](docs/faq.md)
 
 ---
@@ -51,9 +55,12 @@ is already on every PVE node.
 ## Quick start
 
 ```bash
+# Install proxmod first (see its releases page)
+apt install ./proxmod_*_all.deb
+
 # Install (always fetches the latest release)
 curl -sLO $(curl -s https://api.github.com/repos/rcarmo/pve-microvm/releases/latest | grep browser_download_url | grep '.deb' | cut -d'"' -f4)
-dpkg -i pve-microvm_*.deb
+apt install ./pve-microvm_*.deb
 
 # Create a template from any OCI image
 pve-microvm-template --image debian:trixie-slim

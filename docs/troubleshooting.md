@@ -88,14 +88,23 @@ path; use `qm stop` or install/enable the QEMU guest agent.
 
 ## Patches not applied after qemu-server upgrade
 
-Do not restore an old backup before applying patches, because it may belong to
-an older qemu-server version. Apply the current patch set directly:
+A `qemu-server` upgrade replaces the two patched files, so proxmod's state DB
+and the files on disk disagree. `proxmod-patch.service` reconverges at boot and
+`dpkg` triggers reconverge on install, but you can force it:
 
 ```bash
-rm -f /usr/share/pve-microvm/.applied
-/usr/share/pve-microvm/pve-microvm-patch apply
-systemctl restart pvedaemon
+proxmodctl patch status            # shows which specs are no longer applied
+proxmodctl patch converge          # idempotent; re-applies only what is missing
+systemctl restart pvedaemon pveproxy
 ```
+
+Do **not** restore an old backup by hand — it belongs to the previous
+`qemu-server` version. `converge` re-applies the specs against whatever is on
+disk now, which is the correct thing.
+
+If `converge` reports a failure, an anchor no longer appears exactly once in the
+upstream file — a PVE upgrade moved it. That is a code change here, not an
+operational fix; see [development.md](development.md).
 
 ## pve-oci-import fails: "required tool not found"
 
