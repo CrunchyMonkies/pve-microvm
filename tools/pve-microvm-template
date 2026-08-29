@@ -681,7 +681,14 @@ APTSRC
     fi
 
     # Build package list based on profile flags
-    PKGS="iproute2 isc-dhcp-client systemd systemd-sysv ca-certificates curl dbus"
+    # udev is only a Recommends of systemd, and we install with
+    # --no-install-recommends, so it must be named explicitly.  Without it no
+    # udev rules ever run, which costs two things that look unrelated:
+    # /dev/virtio-ports/org.qemu.guest_agent.0 is never created (so the
+    # device-triggered qemu-guest-agent.service never starts) and the ACPI
+    # power button is never tagged power-switch (so logind ignores it and the
+    # guest cannot be shut down -- which makes `vzdump --mode stop` fail).
+    PKGS="iproute2 isc-dhcp-client systemd systemd-sysv udev ca-certificates curl dbus"
     [ "$INSTALL_SSH" -eq 1 ] && PKGS="$PKGS openssh-server"
     [ "$INSTALL_AGENT" -eq 1 ] && PKGS="$PKGS qemu-guest-agent"
     log "Packages: $PKGS"
