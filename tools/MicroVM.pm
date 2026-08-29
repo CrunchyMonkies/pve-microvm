@@ -305,10 +305,17 @@ sub microvm_config_to_command {
 
             $is_rbd = ($path =~ m/^rbd:/) ? 1 : 0;
 
-            # Determine format: explicit > storage-detected > raw
+            # Determine format: explicit > storage-detected > raw.
+            # PVE::Storage has no volume_format(); the format is field 6 of
+            # parse_volname(), which is exactly what qemu-server's own
+            # checked_volume_format() returns. Getting this wrong is silent and
+            # fatal: format=raw on a qcow2 volume presents the qcow2 header to
+            # the guest as if it were the filesystem, so warn rather than
+            # falling back quietly.
             $format = $drive->{format};
             if (!$format) {
-                eval { $format = PVE::Storage::volume_format($storecfg, $volid); };
+                eval { $format = (PVE::Storage::parse_volname($storecfg, $volid))[6]; };
+                warn "microvm: cannot determine format of '$volid', assuming raw: $@" if $@;
                 $format //= 'raw';
             }
             $format = 'rbd' if $is_rbd && !$drive->{format};
