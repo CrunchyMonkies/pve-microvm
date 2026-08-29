@@ -1,4 +1,19 @@
-# pve-microvm v0.3.22
+# pve-microvm v0.3.23
+
+## microVMs on file-based storage now boot
+
+- Determine a drive's format from `parse_volname()` field 6 -- what qemu-server's own `checked_volume_format()` returns -- instead of `PVE::Storage::volume_format()`, which has never existed in PVE.
+- That call sat inside an `eval {}`, so its "Undefined subroutine" error was discarded and the `raw` fallback stood in for a real answer. Every qcow2 volume reached QEMU as `format=raw`, presenting the qcow2 header to the guest as if it were the filesystem: `/dev/vda` appeared but mounting it returned `Invalid argument`.
+- microVMs on directory, NFS or CIFS storage were affected. The default `--storage local-lvm` is genuinely raw, which is why the wrong answer went unnoticed.
+- The raw fallback now warns instead of failing silently.
+
+## Templates can be shut down and backed up
+
+- Install `udev` explicitly. Templates are built with `--no-install-recommends`, and Debian's `systemd` only *Recommends* `udev`, so it was silently omitted and no udev rules ever ran.
+- Without them, `/dev/virtio-ports/org.qemu.guest_agent.0` was never created, so the device-triggered `qemu-guest-agent.service` never started despite `agent: 1`.
+- The ACPI power button was also never tagged `power-switch`, so `systemd-logind` ignored `system_powerdown`. With neither path working, `qm shutdown` ran out its full 600s timeout and `vzdump --mode stop` failed, leaving these templates unbackupable.
+
+Live validation used Debian 13 on PVE 9.2.6: a full clone booted with root on `/dev/vda` reported by `findmnt` as `ext4`, and DHCP up on the bridge.
 
 ## Enterprise Linux template fixes
 

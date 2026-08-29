@@ -1,3 +1,19 @@
+pve-microvm (0.3.23-1) trixie; urgency=high
+
+  * Fix: read the drive format from parse_volname instead of a PVE::Storage
+    function that does not exist, whose failure an eval was hiding
+  * Fix: microVMs on directory, NFS or CIFS storage never booted, because
+    qcow2 volumes were passed to QEMU as format=raw
+  * Fix: install udev in generated templates; --no-install-recommends dropped
+    it, since systemd only Recommends it
+  * Fix: templates could not be shut down or backed up -- without udev rules
+    the guest agent never started and logind ignored the ACPI power button,
+    so qm shutdown timed out and vzdump --mode stop failed
+  * Tests: cover drive format detection and its non-silent fallback
+  * Validated with a Debian 13 microVM on directory storage on PVE 9.2.6
+
+ -- Matthew Mckenzie <matthew.m.mckenzie@gmail.com>  Sat, 29 Aug 2026 16:00:00 +0000
+
 pve-microvm (0.3.22-1) trixie; urgency=high
 
   * Fix: repair empty or dangling OCI resolv.conf before chroot installs
